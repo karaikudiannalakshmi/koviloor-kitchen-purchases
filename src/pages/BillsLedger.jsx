@@ -788,34 +788,39 @@ function UnpaidView() {
     if (missing.length) alert(`Payment file created for ${ready.length} vendor(s) (${ready.filter((r) => r[0] === 'WIB').length} WIB · ${ready.filter((r) => r[0] === 'NFT').length} NFT).\n\nLeft out — no Bene ID (register in CIB first): ${missing.join(', ')}.`);
   }
 
-  // Excel date serial (days since 1899-12-30) — matches the numeric PYMT_DATE format
-  // seen in the bank's own template (e.g. 04-Sep-2026 -> 46269).
-  function excelDateSerial(d) {
-    const epoch = Date.UTC(1899, 11, 30);
-    return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - epoch) / 86400000);
-  }
-
-  async function downloadNeftBankFile() {
+  // ICICI "NPAB_FMT_12" vendor payment upload (.xls). One row per vendor, amount = vendor's
+  // payable total for the ticked bills (or everything shown). Mode is chosen automatically:
+  //   ICICI beneficiary (IFSC starts ICIC) -> FT  (IFSC left blank, as in the bank's template)
+  //   other bank, up to Rs 2,00,000        -> IMPS
+  //   other bank, above Rs 2,00,000        -> RTGS
+  // PYMT_DATE is text dd-mm-yyyy, exactly as in the template.
+  async function downloadBankFileFmt12() {
     const acct = String(neftDebitAcct || '').replace(/[^0-9]/g, '');
-    if (!acct) { alert('Enter the debit account number (Bank file section) before exporting.'); return; }
+    if (!acct) { alert('Enter the ICICI debit account number (Bank file section) before exporting.'); return; }
 
     const ready = []; const missing = [];
-    const paymentDate = excelDateSerial(new Date());
-    const narr = `Purchases ${new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const paymentDate = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()}`;
+    const narr = `Purchases ${now.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}`;
     [...payGroups].sort((a, b) => a.vendorName.localeCompare(b.vendorName)).forEach((g) => {
       const v = vendorsById[g.vendorId] || {};
       const beneAcct = String(v.bankAccount || '').trim();
       const ifsc = String(v.bankIfsc || '').toUpperCase().trim();
-      if (!beneAcct || !ifsc) { missing.push(g.vendorName); return; }
+      const amount = Math.round((Number(g.totalAmount) || 0) * 100) / 100;
+      if (!beneAcct || !ifsc || !(amount > 0)) { missing.push(g.vendorName); return; }
+      const isIcici = ifsc.startsWith('ICIC');
+      const mode = isIcici ? 'FT' : (amount > 200000 ? 'RTGS' : 'IMPS');
+      const mobile = String(v.phone || '').replace(/[^0-9]/g, '').slice(-10);
       ready.push([
-        'PAB_VENDOR', 'NEFT', acct, g.vendorName, beneAcct, ifsc,
-        Math.round((Number(g.totalAmount) || 0) * 100) / 100,
-        '', narr, v.phone || '', '', '', paymentDate, '', '', '', '', '', '',
+        'PAB_VENDOR', mode, acct, v.bankHolder || g.vendorName, beneAcct, isIcici ? '' : ifsc,
+        amount, '', narr, mobile ? Number(mobile) : '', '', '', paymentDate, '', '', '', '', '', '',
       ]);
     });
 
     if (ready.length === 0) { alert('No vendors in this selection have both a bank account number and IFSC yet. Add these on the Vendors page first.'); return; }
-    if (!confirm(`Create the NEFT payment file for ${payScopeLabel} (${ready.length} vendor line${ready.length === 1 ? '' : 's'})?`)) return;
+    const count = (m) => ready.filter((r) => r[1] === m).length;
+    if (!confirm(`Create the bank payment file for ${payScopeLabel}?\n\n${ready.length} vendor line(s): ${count('FT')} FT · ${count('IMPS')} IMPS · ${count('RTGS')} RTGS`)) return;
 
     const XLSX = await import('xlsx');
     const header = [
@@ -827,9 +832,9 @@ function UnpaidView() {
     ws['!cols'] = header.map((h) => ({ wch: Math.max(12, h.length) }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
-    XLSX.writeFile(wb, 'Koviloor-NEFT-payment.xls', { bookType: 'biff8' });
+    XLSX.writeFile(wb, `Koviloor-NPAB_FMT_12-${paymentDate}.xls`, { bookType: 'biff8' });
 
-    if (missing.length) alert(`Payment file created for ${ready.length} vendor(s).\n\nLeft out — missing bank account/IFSC (add on Vendors page): ${missing.join(', ')}.`);
+    if (missing.length) alert(`Payment file created for ${ready.length} vendor(s).\n\nLeft out — missing bank account/IFSC or zero amount (fix on Vendors page): ${missing.join(', ')}.`);
   }
 
   if (loading) return <div className="empty">Loading outstanding bills…</div>;
@@ -852,10 +857,10 @@ function UnpaidView() {
           </div>
           <button className="btn btn-ghost btn-sm" onClick={downloadBankFile} title="ICICI CIB payment file (.xls) — uses ticked bills, or the month filter if none are ticked">🏦 Bank file (CIB)</button>
           <div className="field" style={{ flex: 'none' }}>
-            <label>NEFT debit a/c</label>
+            <label>ICICI debit a/c (bank upload)</label>
             <input value={neftDebitAcct} onChange={(e) => saveNeftDebit(e.target.value)} inputMode="numeric" placeholder="051905001687" style={{ width: 150, fontFamily: 'var(--mono)' }} maxLength={20} />
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={downloadNeftBankFile} title="NEFT vendor-payment file (.xls) — uses ticked bills, or the month filter if none are ticked">🏦 Bank file (NEFT)</button>
+          <button className="btn btn-primary btn-sm" onClick={downloadBankFileFmt12} title="ICICI vendor bank payment upload (NPAB_FMT_12 .xls) — FT for ICICI vendors, IMPS/RTGS for others. Uses ticked bills, or the month filter if none are ticked">🏦 Vendor bank payment upload</button>
           <ReportActions filename="koviloor-outstanding" printSheetId="ps-unpaid" excelSheets={excelSheets} />
         </div>
       </div>
