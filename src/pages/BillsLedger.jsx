@@ -587,8 +587,6 @@ function UnpaidView() {
   const [monthFilter, setMonthFilter] = useState('all');
   const [payDate, setPayDate] = useState(todayISO());
   const [debitAcct, setDebitAcct] = useState(() => { try { return localStorage.getItem('kal_debit_account') || ''; } catch { return ''; } });
-  const [neftDebitAcct, setNeftDebitAcct] = useState(() => { try { return localStorage.getItem('kal_neft_debit_account') || ''; } catch { return ''; } });
-  function saveNeftDebit(v) { const s = v.replace(/[^0-9]/g, '').slice(0, 20); setNeftDebitAcct(s); try { localStorage.setItem('kal_neft_debit_account', s); } catch {} }
   function saveDebit(v) {
     const d = String(v).replace(/[^0-9]/g, '').slice(0, 12);
     setDebitAcct(d);
@@ -795,8 +793,8 @@ function UnpaidView() {
   //   other bank, above Rs 2,00,000        -> RTGS
   // PYMT_DATE is text dd-mm-yyyy, exactly as in the template.
   async function downloadBankFileFmt12() {
-    const acct = String(neftDebitAcct || '').replace(/[^0-9]/g, '');
-    if (!acct) { alert('Enter the ICICI debit account number (Bank file section) before exporting.'); return; }
+    const acct = String(debitAcct || '').replace(/[^0-9]/g, '');
+    if (acct.length !== 12) { alert('Enter the 12-digit ICICI debit account (top of the Bank file section) before exporting.'); return; }
 
     const ready = []; const missing = [];
     const now = new Date();
@@ -856,10 +854,6 @@ function UnpaidView() {
             <input value={debitAcct} onChange={(e) => saveDebit(e.target.value)} inputMode="numeric" placeholder="012345678901" style={{ width: 150, fontFamily: 'var(--mono)' }} maxLength={12} />
           </div>
           <button className="btn btn-ghost btn-sm" onClick={downloadBankFile} title="ICICI CIB payment file (.xls) — uses ticked bills, or the month filter if none are ticked">🏦 Bank file (CIB)</button>
-          <div className="field" style={{ flex: 'none' }}>
-            <label>ICICI debit a/c (bank upload)</label>
-            <input value={neftDebitAcct} onChange={(e) => saveNeftDebit(e.target.value)} inputMode="numeric" placeholder="051905001687" style={{ width: 150, fontFamily: 'var(--mono)' }} maxLength={20} />
-          </div>
           <button className="btn btn-primary btn-sm" onClick={downloadBankFileFmt12} title="ICICI vendor bank payment upload (NPAB_FMT_12 .xls) — FT for ICICI vendors, IMPS/RTGS for others. Uses ticked bills, or the month filter if none are ticked">🏦 Vendor bank payment upload</button>
           <ReportActions filename="koviloor-outstanding" printSheetId="ps-unpaid" excelSheets={excelSheets} />
         </div>
